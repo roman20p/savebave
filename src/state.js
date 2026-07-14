@@ -1,0 +1,157 @@
+const fs = require("fs");
+const { PATHS, MAX_CACHE_SIZE } = require("./config");
+const { loadJsonMap, saveJsonMap } = require("./storage");
+const { tg } = require("./http");
+const { fmtUser, extractMedia, cacheKey, sleep } = require("./utils");
+
+let connections = new Map();
+let cache = new Map();
+let balances = new Map();
+let games = new Map();
+let lastIncoming = new Map();
+
+let saveTimer = null;
+let saveExtraTimer = null;
+let saveLastIncomingTimer = null;
+
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function loadAll() {
+  const merge = (target, file) => {
+    const data = loadJsonMap(file);
+    target.clear();
+    for (const [k, v] of data) target.set(k, v);
+  };
+  merge(connections, PATHS.CONNECTIONS);
+  merge(cache, PATHS.CACHE);
+  merge(balances, PATHS.BALANCES);
+  merge(games, PATHS.GAMES);
+  merge(lastIncoming, PATHS.LAST_INCOMING);
+
+  const now = Date.now();
+  let removed = 0;
+  for (const [k, v] of cache) {
+    if (v.date && now - v.date * 1000 > CACHE_TTL_MS) {
+      cache.delete(k);
+      removed++;
+    }
+  }
+  if (removed) { console.log(`[cache] очищено ${removed} старых записей`); scheduleSave(); }
+  console.log(`[cache] автоочистка готова`);
+
+  setInterval(() => {
+    console.clear();
+    console.log(`[keepalive] ${new Date().toLocaleString("ru-RU")}`);
+  }, 6 * 60 * 60 * 1000);
+}
+
+function scheduleSave() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    saveJsonMap(PATHS.CACHE, cache);
+    saveJsonMap(PATHS.CONNECTIONS, connections);
+  }, 1500);
+}
+
+function saveOffset(offset) {
+  fs.writeFileSync(PATHS.OFFSET, String(offset));
+}
+
+function scheduleSaveExtra() {
+  if (saveExtraTimer) return;
+  saveExtraTimer = setTimeout(() => {
+    saveExtraTimer = null;
+    saveJsonMap(PATHS.BALANCES, balances);
+    saveJsonMap(PATHS.GAMES, games);
+  }, 1000);
+}
+
+function scheduleSaveLastIncoming() {
+  if (saveLastIncomingTimer) return;
+  saveLastIncomingTimer = setTimeout(() => {
+    saveLastIncomingTimer = null;
+    saveJsonMap(PATHS.LAST_INCOMING, lastIncoming);
+  }, 1000);
+}
+
+function trimCache() {
+  if (cache.size <= MAX_CACHE_SIZE) return;
+  const excess = cache.size - MAX_CACHE_SIZE;
+  const it = cache.keys();
+  for (let i = 0; i < excess; i++) {
+    const { value, done } = it.next();
+    if (done) break;
+    cache.delete(value);
+  }
+}
+
+function cacheMessage(connId, msg) {
+  if (!msg || !msg.chat) return;
+  const media = extractMedia(msg);
+  const key = cacheKey(connId, msg.chat.id, msg.message_id);
+
+  cache.set(key, {
+    text: msg.text || msg.caption || "",
+    mediaType: media ? media.type : null,
+    fileId: media ? media.fileId : null,
+    fromTag: fmtUser(msg),
+    date: msg.date,
+    chatId: msg.chat.id,
+    isViewOnce: false,
+  });
+
+  trimCache();
+  scheduleSave();
+}
+
+async function resendCachedMedia(targetChatId, entry, captionPrefix) {
+  if (!entry.mediaType || !entry.fileId) return;
+  const methodMap = {
+    photo: "sendPhoto",
+    video: "sendVideo",
+    animation: "sendAnimation",
+    video_note: "sendVideoNote",
+    voice: "sendVoice",
+    audio: "sendAudio",
+    document: "sendDocument",
+    sticker: "sendSticker",
+  };
+  const method = methodMap[entry.mediaType];
+  if (!method) return;
+
+  const params = { chat_id: targetChatId };
+  if (entry.mediaType === "video_note") {
+    params.video_note = entry.fileId;
+  } else if (entry.mediaType === "sticker") {
+    params.sticker = entry.fileId;
+  } else {
+    params[entry.mediaType] = entry.fileId;
+    if (captionPrefix) params.caption = captionPrefix;
+  }
+  await tg(method, params);
+}
+
+function getBalance(conn, userId) {
+  const key = `${conn.id}_${userId}`;
+  if (!balances.has(key)) balances.set(key, 5000);
+  return balances.get(key);
+}
+
+function setBalance(conn, userId, value) {
+  balances.set(`${conn.id}_${userId}`, value);
+  scheduleSaveExtra();
+}
+
+function rememberLastIncoming(connId, chatId, text) {
+  if (!text) return;
+  lastIncoming.set(`${connId}_${chatId}`, text);
+  scheduleSaveLastIncoming();
+}
+
+module.exports = {
+  connections, cache, balances, games, lastIncoming,
+  loadAll, scheduleSave, saveOffset, scheduleSaveExtra,
+  cacheKey, cacheMessage, resendCachedMedia, trimCache,
+  getBalance, setBalance, rememberLastIncoming,
+};
