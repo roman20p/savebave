@@ -1,7 +1,7 @@
 const { tg } = require("./http");
 const { PATHS } = require("./config");
 const { saveJsonMap } = require("./storage");
-const { connections, cache, games, cacheMessage, getBalance, rememberLastIncoming, scheduleSave, resendCachedMedia } = require("./state");
+const { connections, cache, games, cacheMessage, getBalance, rememberLastIncoming, scheduleSave, resendCachedMedia, ensureProfileStats } = require("./state");
 const { getLang, setLang, t, SUPPORTED_LANGS } = require("./i18n");
 const {
   bcid, getOrCreateChatConn, isGroupAdmin, sendAsBusiness,
@@ -13,6 +13,112 @@ const {
   processRpsMove, cmdDuel, processDuelAccept, cmdSwitch, cmdKurs,
   cmdTroll, trollReply, checkMirrorReply, cmdGpt,
 } = require("./commands");
+function formatDuration(fromUnixSeconds, lang) {
+  if (!fromUnixSeconds) return lang === "en" ? "just now" : "только что";
+  const seconds = Math.max(0, Math.floor(Date.now() / 1000) - fromUnixSeconds);
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  if (lang === "en") {
+    if (days > 0) return `${days}d ${hours}h`;
+    if (hours > 0) return `${hours}h`;
+    return `${Math.floor(seconds / 60)}m`;
+  }
+  if (days > 0) return `${days} дн. ${hours} ч.`;
+  if (hours > 0) return `${hours} ч.`;
+  return `${Math.floor(seconds / 60)} мин.`;
+}
+
+function profileText(conn, userId) {
+  ensureProfileStats(conn);
+  const lang = conn.lang || "ru";
+  const balance = getBalance(conn, userId);
+  const status = conn.isGroup
+    ? (lang === "en" ? "working in a group" : "работает в группе")
+    : (lang === "en" ? "connected (Business)" : "подключён (Бизнес)");
+
+  if (lang === "en") {
+    return (
+      `👤 Your profile\n\n` +
+      `🆔 UID: ${conn.uid}\n` +
+      `💰 Balance: ${balance}\n` +
+      `🔌 Bot status: ${status}\n` +
+      `📅 First visit: ${fmtDate(conn.firstVisit)}\n` +
+      `⏳ Using the bot for: ${formatDuration(conn.firstVisit, lang)}\n` +
+      `⌨️ Commands used: ${conn.commandsCount || 0}`
+    );
+  }
+  return (
+    `👤 Ваш профиль\n\n` +
+    `🆔 UID: ${conn.uid}\n` +
+    `💰 Баланс: ${balance}\n` +
+    `🔌 Статус бота: ${status}\n` +
+    `📅 Первый визит: ${fmtDate(conn.firstVisit)}\n` +
+    `⏳ Пользуетесь ботом: ${formatDuration(conn.firstVisit, lang)}\n` +
+    `⌨️ Команд введено: ${conn.commandsCount || 0}`
+  );
+}
+
+async function sendProfile(conn, chatId, userId, messageId) {
+  const markup = { inline_keyboard: [[{ text: "🤝 Гайд новичкам", callback_data: "guide_main" }]] };
+  await editCommandResponse(conn, chatId, messageId, profileText(conn, userId), markup);
+}
+
+function guideMainText(lang) {
+  if (lang === "en") {
+    return (
+      `👋 Welcome!\n\n` +
+      `This bot helps you save deleted/edited messages and run fun commands in private chats.\n\n` +
+      `Pick what you need below.`
+    );
+  }
+  return (
+    `👋 Добро пожаловать!\n\n` +
+    `Этот бот сохраняет удалённые/изменённые сообщения и выполняет команды в личных чатах.\n\n` +
+    `Выберите, что интересует, ниже.`
+  );
+}
+
+function guideMainMarkup() {
+  return {
+    inline_keyboard: [
+      [{ text: "🛠️ Список команд", callback_data: "guide_commands" }],
+      [{ text: "🔗 Как подключиться", callback_data: "guide_connect" }],
+      [{ text: "👤 Мой профиль", callback_data: "guide_profile" }],
+    ],
+  };
+}
+
+function guideConnectText(lang) {
+  if (lang === "en") {
+    return (
+      `🔗 How to connect\n\n` +
+      `As of Telegram Bot API 10.0 (May 2026), Telegram Premium is no longer required to connect a bot to your personal chats.\n\n` +
+      `Option 1 — Telegram Business (works without Premium now):\n` +
+      `1. Telegram Settings → Telegram Business.\n` +
+      `2. Scroll to "Chatbots".\n` +
+      `3. Enter this bot's username.\n` +
+      `4. Choose which chats it should work in (recommended: all private chats, with exceptions).\n\n` +
+      `Option 2 — add the bot to a group:\n` +
+      `Commands (.help, .kurs, .ox, .rps, etc.) work there too, no setup needed.`
+    );
+  }
+  return (
+    `🔗 Как подключиться\n\n` +
+    `Начиная с Telegram Bot API 10.0 (май 2026), Telegram Premium для подключения бота к личным чатам больше не нужен.\n\n` +
+    `Способ 1 — Telegram для бизнеса (теперь работает и без Premium):\n` +
+    `1. Настройки Telegram → Telegram для бизнеса.\n` +
+    `2. Прокрутите до раздела «Чат-боты».\n` +
+    `3. Введите юзернейм этого бота.\n` +
+    `4. Настройте, в каких чатах он будет работать (рекомендуем «Все личные чаты», кроме исключений).\n\n` +
+    `Способ 2 — добавить бота в группу:\n` +
+    `Команды (.help, .kurs, .ox, .rps и т.д.) будут работать и там, без дополнительной настройки.`
+  );
+}
+
+function guideBackMarkup() {
+  return { inline_keyboard: [[{ text: "◀️ Назад", callback_data: "guide_main" }]] };
+}
+
 async function handleBusinessConnection(conn) {
   const existing = connections.get(conn.id);
   const data = {
@@ -23,7 +129,11 @@ async function handleBusinessConnection(conn) {
     lang: existing?.lang || "ru",
     trollChats: existing?.trollChats || {},
     trollQueues: existing?.trollQueues || {},
+    uid: existing?.uid,
+    firstVisit: existing?.firstVisit,
+    commandsCount: existing?.commandsCount,
   };
+  ensureProfileStats(data);
   connections.set(conn.id, data);
   saveJsonMap(PATHS.CONNECTIONS, connections);
 }
@@ -35,10 +145,26 @@ async function handleCommand(conn, msg) {
   const [cmdRaw, ...args] = msg.text.trim().split(/\s+/);
   const cmd = cmdRaw.split("@")[0].toLowerCase();
 
+  ensureProfileStats(conn);
+  conn.commandsCount = (conn.commandsCount || 0) + 1;
+  scheduleSave();
+
   switch (cmd) {
-    case ".help":
-      await editCommandResponse(conn, chatId, msg.message_id, `${t(conn, "helpHeader")}${t(conn, "commandsHelp")}`);
+    case ".help": {
+      const markup = {
+        inline_keyboard: [
+          [{ text: "🤝 Гайд новичкам", callback_data: "guide_main" }],
+          [{ text: "👤 Мой профиль", callback_data: "guide_profile" }],
+        ],
+      };
+      await editCommandResponse(conn, chatId, msg.message_id, `${t(conn, "helpHeader")}${t(conn, "commandsHelp")}`, markup);
       return true;
+    }
+
+    case ".profile": {
+      await sendProfile(conn, chatId, userId, msg.message_id);
+      return true;
+    }
 
     case ".lang": {
       const arg = (args[0] || "").toLowerCase();
@@ -266,7 +392,32 @@ async function handleCallback(callbackQuery) {
 
   await tg("answerCallbackQuery", { callback_query_id: id });
 
-  if (conn && data.startsWith("ox_move_")) {
+  if (!conn) return;
+  const lang = conn.lang || "ru";
+
+  if (data === "guide_main") {
+    await editCommandResponse(conn, chatId, message.message_id, guideMainText(lang), guideMainMarkup());
+    return;
+  }
+
+  if (data === "guide_commands") {
+    const markup = { inline_keyboard: [[{ text: "◀️ Назад", callback_data: "guide_main" }]] };
+    await editCommandResponse(conn, chatId, message.message_id, `${t(conn, "helpHeader")}${t(conn, "commandsHelp")}`, markup);
+    return;
+  }
+
+  if (data === "guide_connect") {
+    await editCommandResponse(conn, chatId, message.message_id, guideConnectText(lang), guideBackMarkup());
+    return;
+  }
+
+  if (data === "guide_profile") {
+    ensureProfileStats(conn);
+    await editCommandResponse(conn, chatId, message.message_id, profileText(conn, from.id), guideBackMarkup());
+    return;
+  }
+
+  if (data.startsWith("ox_move_")) {
     const pos = parseInt(data.split("_")[2], 10);
     await processOxMove(conn, chatId, message.message_id, pos, from.id);
   }
@@ -351,18 +502,19 @@ async function handleBotMessage(msg) {
       `Список команд:\n` +
       `Напишите .help в любом подключенном чате или прямо здесь, а также в любой группе, где я состою.\n\n` +
       `Как подключить меня к вашему аккаунту (режим "бизнес"):\n` +
-      `1. Убедитесь, что у вас есть Telegram Premium.\n` +
+      `1. Начиная с обновления Telegram Bot API 10.0, Telegram Premium для этого больше не нужен.\n` +
       `2. Зайдите в Настройки Telegram -> Telegram для бизнеса (Telegram Business).\n` +
       `3. Прокрутите вниз до раздела Чат-боты (Chatbots).\n` +
       `4. Введите мой юзернейм.\n` +
       `5. Настройте, в каких чатах я буду работать (рекомендую «Все личные чаты», кроме исключений).\n\n` +
-      `Или просто добавьте меня в группу команды (.help, .kurs, .ox, .rps и т.д.) будут работать и там.\n` +
+      `Или просто добавьте меня в группу — команды (.help, .kurs, .ox, .rps и т.д.) будут работать и там.\n` +
       `ceo - @imrealg0at`;
 
     await tg("sendMessage", {
       chat_id: msg.chat.id,
       text: welcomeText,
-      parse_mode: "Markdown"
+      parse_mode: "Markdown",
+      reply_markup: JSON.stringify(guideMainMarkup()),
     });
     return;
   }

@@ -13,8 +13,9 @@ let lastIncoming = new Map();
 let saveTimer = null;
 let saveExtraTimer = null;
 let saveLastIncomingTimer = null;
+let uidCounter = 0;
 
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 function loadAll() {
   const merge = (target, file) => {
@@ -28,6 +29,25 @@ function loadAll() {
   merge(games, PATHS.GAMES);
   merge(lastIncoming, PATHS.LAST_INCOMING);
 
+  try {
+    if (fs.existsSync(PATHS.UID_COUNTER)) {
+      const parsed = JSON.parse(fs.readFileSync(PATHS.UID_COUNTER, "utf-8"));
+      uidCounter = parsed?.value || 0;
+    }
+  } catch (e) { uidCounter = 0; }
+
+  cleanupExpiredCache();
+  console.log(`[cache] автоочистка готова`);
+
+  setInterval(cleanupExpiredCache, 6 * 60 * 60 * 1000);
+
+  setInterval(() => {
+    console.clear();
+    console.log(`[keepalive] ${new Date().toLocaleString("ru-RU")}`);
+  }, 6 * 60 * 60 * 1000);
+}
+
+function cleanupExpiredCache() {
   const now = Date.now();
   let removed = 0;
   for (const [k, v] of cache) {
@@ -36,13 +56,10 @@ function loadAll() {
       removed++;
     }
   }
-  if (removed) { console.log(`[cache] очищено ${removed} старых записей`); scheduleSave(); }
-  console.log(`[cache] автоочистка готова`);
-
-  setInterval(() => {
-    console.clear();
-    console.log(`[keepalive] ${new Date().toLocaleString("ru-RU")}`);
-  }, 6 * 60 * 60 * 1000);
+  if (removed) {
+    console.log(`[cache] очищено ${removed} старых записей`);
+    scheduleSave();
+  }
 }
 
 function scheduleSave() {
@@ -149,9 +166,25 @@ function rememberLastIncoming(connId, chatId, text) {
   scheduleSaveLastIncoming();
 }
 
+function getNextUid() {
+  uidCounter += 1;
+  try { fs.writeFileSync(PATHS.UID_COUNTER, JSON.stringify({ value: uidCounter })); } catch (e) { /* ignore */ }
+  return uidCounter;
+}
+
+function ensureProfileStats(conn) {
+  let changed = false;
+  if (!conn.uid) { conn.uid = getNextUid(); changed = true; }
+  if (!conn.firstVisit) { conn.firstVisit = Math.floor(Date.now() / 1000); changed = true; }
+  if (typeof conn.commandsCount !== "number") { conn.commandsCount = 0; changed = true; }
+  if (changed) scheduleSave();
+  return conn;
+}
+
 module.exports = {
   connections, cache, balances, games, lastIncoming,
   loadAll, scheduleSave, saveOffset, scheduleSaveExtra,
   cacheKey, cacheMessage, resendCachedMedia, trimCache,
   getBalance, setBalance, rememberLastIncoming,
+  getNextUid, ensureProfileStats,
 };

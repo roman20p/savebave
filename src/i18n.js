@@ -35,6 +35,7 @@ const I18N = {
   ru: {
     commandsHelp: [
       ".help — список команд",
+      ".profile — ваш профиль и статистика",
       ".mock <текст> — случайный регистр букв",
       ".love [имя] — анимация сердечка",
       ".spam [число] <текст> — отправить N раз (макс 500)",
@@ -53,7 +54,8 @@ const I18N = {
       ".switch [текст] — переводчик",
       ".kurs — курс валют (ЦБ РФ)",
       ".pils — случайная таблетка",
-      ".mog — случайный мод",
+      ".mog — случайный мог",
+      ".troll - авто троллинг",
       ".rimming <имя> — римминг",
       ".calc <выражение> — калькулятор",
       ".duel [ставка] — дуэль 1v1",
@@ -144,11 +146,12 @@ const I18N = {
     gptThinking: "🤔 Думаю...",
     gptAnswer: (answer) => `🤖 ${answer}`,
     gptError: (msg) => `❌ Ошибка ИИ: ${msg}`,
-    gptNoKey: "❌ ИИ не настроен: отсутствует ключ OpenRouter (OPENROUTER_API_KEY в .env).",
+    gptNoKey: "❌ ИИ не настроен: отсутствует ключ Gemini (GEMINI_API_KEY в .env).",
   },
   en: {
     commandsHelp: [
       ".help — command list",
+      ".profile — your profile & stats",
       ".mock <text> — random letter case",
       ".love [name] — heart animation",
       ".spam [count] <text> — send N times (max 500)",
@@ -258,7 +261,7 @@ const I18N = {
     gptThinking: "🤔 Thinking...",
     gptAnswer: (answer) => `🤖 ${answer}`,
     gptError: (msg) => `❌ AI error: ${msg}`,
-    gptNoKey: "❌ AI is not configured: missing OpenRouter key (OPENROUTER_API_KEY in .env).",
+    gptNoKey: "❌ AI is not configured: missing Gemini key (GEMINI_API_KEY in .env).",
   },
 };
 

@@ -21,8 +21,17 @@ function httpsPostJson(urlString, bodyObj, extraHeaders = {}, timeoutMs = 35000)
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => {
-        try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf-8"))); }
-        catch (e) { reject(e); }
+          const txt = Buffer.concat(chunks).toString("utf-8");
+          try {
+            if (!txt || txt.trim().length === 0) {
+              resolve({ rawText: "" , statusCode: res.statusCode, headers: res.headers });
+            } else {
+              resolve(JSON.parse(txt));
+            }
+          } catch (e) {
+            // Return raw text and parse error for diagnostics instead of throwing
+            resolve({ rawText: txt, parseError: e.message, statusCode: res.statusCode, headers: res.headers });
+          }
       });
     });
     req.on("timeout", () => req.destroy(new Error("timeout")));

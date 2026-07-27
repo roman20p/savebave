@@ -15,7 +15,7 @@ bot.catch((err) => {
 });
 
 const activeSpam = new Map();
-const AI_KEY = process.env.OPENROUTER_API_KEY;
+const AI_KEY = process.env.GEMINI_API_KEY;
 const exchangeRates = { fetchedAt: 0, date: null, rates: {} };
 
 // ───Helpers───────────────────────────────────────────────────────────────
@@ -788,21 +788,59 @@ async function handleCommand(ctx, conn, msg) {
       }
       const reply = await beginCommandResponse(api, conn, chatId, msg.message_id, "🤔 Думаю...");
       try {
-        const res = await httpsPostJson("https://openrouter.ai/api/v1/chat/completions", {
-          model: "openai/gpt-4o",
-          max_tokens: 1000,
-          messages: [{ role: "user", content: question }],
-        }, {
-          Authorization: `Bearer ${AI_KEY}`,
-          "HTTP-Referer": "https://t.me/savemode_bot",
-          "X-Title": "SaveMode Bot",
-        });
-      const answer = res?.choices?.[0]?.message?.content;
-      if (answer) {
-        await updateCommandResponse(api, conn, chatId, reply, `🤖 ${escapeMarkdown(answer).slice(0, 4000)}`);
-      } else {
-        await updateCommandResponse(api, conn, chatId, reply, `❌ Ошибка: ${res?.error?.message || "Нет ответа от ИИ"}`);
-      }
+        // Primary: OpenRouter, then Groq, then Gemini generateContent.
+        const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY;
+        const GROQ_KEY = process.env.GROQ_API_KEY;
+        const GEMINI_KEY = process.env.GEMINI_API_KEY;
+        let answer = null;
+        let errMsg = null;
+
+        if (OPENROUTER_KEY) {
+          const orModel = process.env.OPENROUTER_MODEL || "openrouter/free";
+          try {
+            const res = await httpsPostJson(
+              "https://openrouter.ai/api/v1/chat/completions",
+              { model: orModel, messages: [{ role: "user", content: question }], temperature: 0.2, max_tokens: 1000 },
+              { Authorization: `Bearer ${OPENROUTER_KEY}`, "HTTP-Referer": "https://t.me", "X-Title": "savemode-bot" }
+            );
+            answer = res?.choices?.[0]?.message?.content || null;
+            if (!answer) errMsg = res?.error?.message || "Нет ответа от OpenRouter";
+          } catch (e) {
+            errMsg = e.message;
+          }
+        }
+
+        if (!answer && GROQ_KEY) {
+          const groqModel = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
+          try {
+            const res = await httpsPostJson(
+              "https://api.groq.com/openai/v1/chat/completions",
+              { model: groqModel, messages: [{ role: "user", content: question }], temperature: 0.2, max_tokens: 1000 },
+              { Authorization: `Bearer ${GROQ_KEY}` }
+            );
+            answer = res?.choices?.[0]?.message?.content || null;
+            if (!answer) errMsg = res?.error?.message || "Нет ответа от Groq";
+          } catch (e) {
+            errMsg = e.message;
+          }
+        }
+
+        if (!answer && GEMINI_KEY) {
+          const model = (process.env.GEMINI_MODEL || "gemini-2.0-flash").replace(/^models\//, "");
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_KEY}`;
+          const res = await httpsPostJson(url, {
+            contents: [{ role: "user", parts: [{ text: question }] }],
+            generationConfig: { temperature: 0.2, maxOutputTokens: 1000 },
+          });
+          answer = res?.candidates?.[0]?.content?.parts?.map((p) => p.text).join("") || null;
+          if (!answer) errMsg = res?.error?.message || res?.parseError || "Нет ответа от ИИ";
+        }
+
+        if (answer && typeof answer === 'string' && answer.length > 0) {
+          await updateCommandResponse(api, conn, chatId, reply, `🤖 ${escapeMarkdown(answer).slice(0, 4000)}`);
+        } else {
+          await updateCommandResponse(api, conn, chatId, reply, `❌ Ошибка: ${errMsg || "нет ответа от ИИ"}`);
+        }
       } catch (e) {
         await updateCommandResponse(api, conn, chatId, reply, `❌ Ошибка: ${e.message}`);
       }

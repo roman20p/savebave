@@ -1,6 +1,6 @@
 const { tg } = require("./http");
 const { getLang, DEFAULT_LANG, t } = require("./i18n");
-const { connections, scheduleSave } = require("./state");
+const { connections, scheduleSave, ensureProfileStats } = require("./state");
 
 function bcid(conn) {
   return conn && conn.isGroup ? undefined : (conn ? conn.id : undefined);
@@ -14,6 +14,7 @@ async function getOrCreateChatConn(chatId) {
     connections.set(key, conn);
     scheduleSave();
   }
+  ensureProfileStats(conn);
   return conn;
 }
 

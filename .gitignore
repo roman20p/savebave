@@ -7,3 +7,13 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .DS_Store
+cache.json
+connections.json
+exchangeRates.json
+balances.json
+games.json
+lastIncoming.json
+offset.txt
+uidCounter.json
+sc_client_id.json
+savemode/

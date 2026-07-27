@@ -1,5 +1,5 @@
 const { tg, httpsGetJson, httpsPostJson } = require("./http");
-const { LOVE_FRAMES, KURS_CODES, OPENROUTER_API_KEY, OPENROUTER_MODEL } = require("./config");
+const { LOVE_FRAMES, KURS_CODES } = require("./config");
 const { t, getLang } = require("./i18n");
 const {
   cache, games, connections, lastIncoming, scheduleSave, scheduleSaveExtra,
@@ -424,37 +424,114 @@ async function cmdGpt(conn, chatId, messageId, args) {
     await editCommandResponse(conn, chatId, messageId, t(conn, "gptUsage"), null, false);
     return;
   }
-
-  if (!OPENROUTER_API_KEY) {
+  const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY;
+  const GROQ_KEY = process.env.GROQ_API_KEY;
+  const GEMINI_KEY = process.env.GEMINI_API_KEY;
+  if (!OPENROUTER_KEY && !GROQ_KEY && !GEMINI_KEY) {
     await editCommandResponse(conn, chatId, messageId, t(conn, "gptNoKey"), null, false);
     return;
   }
 
   const workingId = await beginCommandResponse(conn, chatId, messageId, t(conn, "gptThinking"), null, false);
 
+  // Primary: OpenRouter (OpenAI-compatible, free-tier models via ":free" suffix).
+  if (OPENROUTER_KEY) {
+    const model = process.env.OPENROUTER_MODEL || "openrouter/free";
+    try {
+      const res = await httpsPostJson(
+        "https://openrouter.ai/api/v1/chat/completions",
+        {
+          model,
+          messages: [{ role: "user", content: question }],
+          temperature: 0.2,
+          max_tokens: 1000,
+        },
+        {
+          Authorization: `Bearer ${OPENROUTER_KEY}`,
+          "HTTP-Referer": "https://t.me",
+          "X-Title": "savemode-bot",
+        }
+      );
+      const answer = res?.choices?.[0]?.message?.content || null;
+      if (answer) {
+        await updateCommandResponse(conn, chatId, workingId, t(conn, "gptAnswer")(answer.slice(0, 4000)), { markdown: false });
+        return;
+      }
+      console.error("OpenRouter unexpected response:", JSON.stringify(res, null, 2));
+      if (!GROQ_KEY && !GEMINI_KEY) {
+        await updateCommandResponse(conn, chatId, workingId, t(conn, "gptError")(res?.error?.message || "no response"), { markdown: false });
+        return;
+      }
+      // fall through
+    } catch (e) {
+      console.error("OpenRouter call failed:", e);
+      if (!GROQ_KEY && !GEMINI_KEY) {
+        await updateCommandResponse(conn, chatId, workingId, t(conn, "gptError")(e.message), { markdown: false });
+        return;
+      }
+      // fall through
+    }
+  }
+
+  // Fallback #1: Groq.
+  if (GROQ_KEY) {
+    const model = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
+    try {
+      const res = await httpsPostJson(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          model,
+          messages: [{ role: "user", content: question }],
+          temperature: 0.2,
+          max_tokens: 1000,
+        },
+        { Authorization: `Bearer ${GROQ_KEY}` }
+      );
+      const answer = res?.choices?.[0]?.message?.content || null;
+      if (answer) {
+        await updateCommandResponse(conn, chatId, workingId, t(conn, "gptAnswer")(answer.slice(0, 4000)), { markdown: false });
+        return;
+      }
+      console.error("Groq unexpected response:", JSON.stringify(res, null, 2));
+      if (!GEMINI_KEY) {
+        await updateCommandResponse(conn, chatId, workingId, t(conn, "gptError")(res?.error?.message || "no response"), { markdown: false });
+        return;
+      }
+      // fall through to Gemini below
+    } catch (e) {
+      console.error("Groq call failed:", e);
+      if (!GEMINI_KEY) {
+        await updateCommandResponse(conn, chatId, workingId, t(conn, "gptError")(e.message), { markdown: false });
+        return;
+      }
+      // fall through to Gemini below
+    }
+  }
+
+  // Fallback #2: Gemini (current generateContent API).
+  const model = (process.env.GEMINI_MODEL || "gemini-2.0-flash").replace(/^models\//, "");
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_KEY}`;
+
   let res;
   try {
     res = await httpsPostJson(
-      "https://openrouter.ai/api/v1/chat/completions",
+      url,
       {
-        model: OPENROUTER_MODEL,
-        max_tokens: 1000,
-        messages: [{ role: "user", content: question }],
-      },
-      {
-        Authorization: `Bearer ${OPENROUTER_API_KEY}`,
-        "HTTP-Referer": "https://t.me/savemode_bot",
-        "X-Title": "SaveMode Bot",
+        contents: [{ role: "user", parts: [{ text: question }] }],
+        generationConfig: { temperature: 0.2, maxOutputTokens: 1000 },
       }
     );
   } catch (e) {
+    console.error("Gemini call failed:", e);
     await updateCommandResponse(conn, chatId, workingId, t(conn, "gptError")(e.message), { markdown: false });
     return;
   }
 
-  const answer = res?.choices?.[0]?.message?.content?.trim();
+  const answer = res?.candidates?.[0]?.content?.parts?.map((p) => p.text).join("") || null;
   if (!answer) {
-    await updateCommandResponse(conn, chatId, workingId, t(conn, "gptError")(res?.error?.message || "no response"), { markdown: false });
+    console.error("Gemini unexpected response:", JSON.stringify(res, null, 2));
+    const blockReason = res?.promptFeedback?.blockReason;
+    await updateCommandResponse(conn, chatId, workingId, t(conn, "gptError")(res?.error?.message || blockReason || "no response"), { markdown: false });
     return;
   }
 

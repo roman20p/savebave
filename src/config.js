@@ -10,8 +10,15 @@ if (!BOT_TOKEN) {
   process.exit(1);
 }
 
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-1.0";
+const GEMINI_PROJECT = process.env.GEMINI_PROJECT || "";
+
+const GROQ_API_KEY = process.env.GROQ_API_KEY;
+const GROQ_MODEL = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
+
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
-const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "openai/gpt-4o";
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "openrouter/free";
 
 const PROXY_URL = process.env.PROXY_URL;
 const LOCAL = String(process.env.LOCAL || "").trim().toLowerCase() === "true";
@@ -37,6 +44,7 @@ const PATHS = {
   GAMES: path.join(ROOT, "games.json"),
   EXCHANGE: path.join(ROOT, "exchangeRates.json"),
   LAST_INCOMING: path.join(ROOT, "lastIncoming.json"),
+  UID_COUNTER: path.join(ROOT, "uidCounter.json"),
 };
 
 const MAX_CACHE_SIZE = 8000;
@@ -60,5 +68,7 @@ module.exports = {
   BOT_TOKEN, PROXY_URL, LOCAL, proxyAgent, API_URL, PATHS,
   MAX_CACHE_SIZE, KURS_CODES, EXCHANGE_TTL_MS, CBR_URL,
   DEFAULT_LANG, SUPPORTED_LANGS, LOVE_FRAMES,
+  GEMINI_API_KEY, GEMINI_MODEL, GEMINI_PROJECT,
+  GROQ_API_KEY, GROQ_MODEL,
   OPENROUTER_API_KEY, OPENROUTER_MODEL,
 };
