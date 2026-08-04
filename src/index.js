@@ -46,11 +46,22 @@ async function sendAsBusiness(api, conn, chatId, text, extra = {}) {
   return api.sendMessage(chatId, text, params);
 }
 
+function isIgnorableEditError(err) {
+  const text = err?.message || "";
+  return text.toLowerCase().includes("message is not modified");
+}
+
 async function editCommandResponse(api, conn, chatId, msgId, text, extra = {}) {
-  if (bcid(conn)) {
-    return api.editMessageText(chatId, msgId, text, { business_connection_id: bcid(conn), ...extra });
-  } else {
-    return api.editMessageText(chatId, msgId, text, extra);
+  if (!msgId) return null;
+  try {
+    if (bcid(conn)) {
+      return await api.editMessageText(chatId, msgId, text, { business_connection_id: bcid(conn), ...extra });
+    } else {
+      return await api.editMessageText(chatId, msgId, text, extra);
+    }
+  } catch (err) {
+    if (isIgnorableEditError(err)) return null;
+    throw err;
   }
 }
 

@@ -6,6 +6,11 @@ function bcid(conn) {
   return conn && conn.isGroup ? undefined : (conn ? conn.id : undefined);
 }
 
+function isIgnorableEditError(err) {
+  const text = err?.message || "";
+  return text.toLowerCase().includes("message is not modified");
+}
+
 async function getOrCreateChatConn(chatId) {
   const key = `grp_${chatId}`;
   let conn = connections.get(key);
@@ -50,6 +55,9 @@ async function beginCommandResponse(conn, chatId, commandMessageId, text, markup
     text,
     parse_mode: markdown ? "Markdown" : undefined,
     reply_markup: markup ? JSON.stringify(markup) : undefined,
+  }).catch((e) => {
+    if (isIgnorableEditError(e)) return null;
+    throw e;
   });
   return commandMessageId;
 }
@@ -63,6 +71,9 @@ async function updateCommandResponse(conn, chatId, workingMessageId, text, { mar
     text,
     parse_mode: markdown ? "Markdown" : undefined,
     reply_markup: markup ? JSON.stringify(markup) : undefined,
+  }).catch((e) => {
+    if (isIgnorableEditError(e)) return null;
+    throw e;
   });
 }
 

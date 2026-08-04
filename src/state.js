@@ -9,11 +9,14 @@ let cache = new Map();
 let balances = new Map();
 let games = new Map();
 let lastIncoming = new Map();
+let tasks = new Map();
 
 let saveTimer = null;
 let saveExtraTimer = null;
 let saveLastIncomingTimer = null;
+let saveTasksTimer = null;
 let uidCounter = 0;
+let taskIdCounter = 0;
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
@@ -28,6 +31,7 @@ function loadAll() {
   merge(balances, PATHS.BALANCES);
   merge(games, PATHS.GAMES);
   merge(lastIncoming, PATHS.LAST_INCOMING);
+  merge(tasks, PATHS.TASKS);
 
   try {
     if (fs.existsSync(PATHS.UID_COUNTER)) {
@@ -35,6 +39,13 @@ function loadAll() {
       uidCounter = parsed?.value || 0;
     }
   } catch (e) { uidCounter = 0; }
+
+  taskIdCounter = 0;
+  for (const list of tasks.values()) {
+    for (const task of list || []) {
+      if (typeof task.id === "number" && task.id > taskIdCounter) taskIdCounter = task.id;
+    }
+  }
 
   cleanupExpiredCache();
   console.log(`[cache] автоочистка готова`);
@@ -160,6 +171,37 @@ function setBalance(conn, userId, value) {
   scheduleSaveExtra();
 }
 
+function scheduleSaveTasks() {
+  if (saveTasksTimer) return;
+  saveTasksTimer = setTimeout(() => {
+    saveTasksTimer = null;
+    saveJsonMap(PATHS.TASKS, tasks);
+  }, 1000);
+}
+
+function getTasks(userId) {
+  return tasks.get(String(userId)) || [];
+}
+
+function addTask(userId, text) {
+  const key = String(userId);
+  const list = tasks.get(key) || [];
+  taskIdCounter += 1;
+  list.push({ id: taskIdCounter, text: String(text).slice(0, 500), createdAt: Math.floor(Date.now() / 1000) });
+  tasks.set(key, list);
+  scheduleSaveTasks();
+  return list;
+}
+
+function removeTask(userId, taskId) {
+  const key = String(userId);
+  const list = tasks.get(key) || [];
+  const next = list.filter((task) => String(task.id) !== String(taskId));
+  tasks.set(key, next);
+  scheduleSaveTasks();
+  return next;
+}
+
 function rememberLastIncoming(connId, chatId, text) {
   if (!text) return;
   lastIncoming.set(`${connId}_${chatId}`, text);
@@ -182,9 +224,10 @@ function ensureProfileStats(conn) {
 }
 
 module.exports = {
-  connections, cache, balances, games, lastIncoming,
+  connections, cache, balances, games, lastIncoming, tasks,
   loadAll, scheduleSave, saveOffset, scheduleSaveExtra,
   cacheKey, cacheMessage, resendCachedMedia, trimCache,
   getBalance, setBalance, rememberLastIncoming,
   getNextUid, ensureProfileStats,
+  getTasks, addTask, removeTask, scheduleSaveTasks,
 };

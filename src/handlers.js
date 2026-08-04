@@ -1,7 +1,7 @@
 const { tg } = require("./http");
 const { PATHS } = require("./config");
 const { saveJsonMap } = require("./storage");
-const { connections, cache, games, cacheMessage, getBalance, rememberLastIncoming, scheduleSave, resendCachedMedia, ensureProfileStats } = require("./state");
+const { connections, cache, games, cacheMessage, getBalance, rememberLastIncoming, scheduleSave, resendCachedMedia, ensureProfileStats, getTasks, removeTask } = require("./state");
 const { getLang, setLang, t, SUPPORTED_LANGS } = require("./i18n");
 const {
   bcid, getOrCreateChatConn, isGroupAdmin, sendAsBusiness,
@@ -11,7 +11,7 @@ const { evalMathExpression, fmtDate, extractMedia, fmtUser } = require("./utils"
 const {
   cmdSpam, cmdStop, cmdLove, cmdKub, cmdOx, processOxMove,
   processRpsMove, cmdDuel, processDuelAccept, cmdSwitch, cmdKurs,
-  cmdTroll, trollReply, checkMirrorReply, cmdGpt,
+  cmdTroll, trollReply, checkMirrorReply, cmdGpt, cmdSave, cmdTask,
 } = require("./commands");
 function formatDuration(fromUnixSeconds, lang) {
   if (!fromUnixSeconds) return lang === "en" ? "just now" : "только что";
@@ -379,6 +379,16 @@ async function handleCommand(conn, msg) {
       return true;
     }
 
+    case ".save": {
+      await cmdSave(conn, chatId, msg.message_id, args, msg.reply_to_message);
+      return true;
+    }
+
+    case ".task": {
+      await cmdTask(conn, chatId, msg.message_id, args, userId);
+      return true;
+    }
+
     default:
       return false;
   }
@@ -389,6 +399,35 @@ async function handleCallback(callbackQuery) {
   const chatId = message.chat.id;
   const connId = message.business_connection_id;
   const conn = connId ? connections.get(connId) : await getOrCreateChatConn(chatId);
+
+  if (data && data.startsWith("task_done|")) {
+    const [, ownerIdRaw, taskId] = data.split("|");
+    if (String(from.id) !== String(ownerIdRaw)) {
+      await tg("answerCallbackQuery", {
+        callback_query_id: id,
+        text: (conn?.lang === "en") ? "⛔ Only the person who added this task can complete it." : "⛔ Завершить задачу может только тот, кто её добавил.",
+        show_alert: true,
+      });
+      return;
+    }
+    await tg("answerCallbackQuery", { callback_query_id: id });
+    if (!conn) return;
+    const tasks = removeTask(ownerIdRaw, taskId);
+    const markup = tasks.length
+      ? { inline_keyboard: tasks.map((task) => {
+          const clean = task.text.replace(/\s+/g, " ").trim();
+          const label = clean.length > 40 ? `✅ ${clean.slice(0, 40)}…` : `✅ ${clean}`;
+          return [{ text: label, callback_data: `task_done|${ownerIdRaw}|${task.id}` }];
+        }) }
+      : null;
+    const lang = conn.lang || "ru";
+    const header = lang === "en" ? "📝 Your tasks for today:" : "📝 Ваши задачи на сегодня:";
+    const footer = lang === "en" ? "Tap ✅ next to a task to mark it done." : "Нажмите ✅ рядом с задачей, чтобы отметить её выполненной.";
+    const empty = lang === "en" ? "📝 You have no tasks. Add one with .task <text>" : "📝 У вас пока нет задач. Добавьте: .task <текст>";
+    const text = tasks.length ? `${header}\n\n${tasks.map((tk, i) => `${i + 1}. ${tk.text}`).join("\n")}\n\n${footer}` : empty;
+    await editCommandResponse(conn, chatId, message.message_id, text, markup, false);
+    return;
+  }
 
   await tg("answerCallbackQuery", { callback_query_id: id });
 

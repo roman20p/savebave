@@ -1,5 +1,8 @@
 const { URL } = require("url");
 const https = require("https");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
 const { API_URL } = require("./config");
 
 function httpsPostJson(urlString, bodyObj, extraHeaders = {}, timeoutMs = 35000) {
@@ -78,4 +81,65 @@ async function tg(method, params) {
   }
 }
 
-module.exports = { httpsPostJson, httpsGetJson, tg };
+// Загружает локальный файл в Telegram методом multipart/form-data (sendVideo, sendDocument и т.п.),
+// без сторонних зависимостей вроде form-data.
+function tgSendFile(method, params, filePath, fileFieldName) {
+  return new Promise((resolve, reject) => {
+    let fileBuffer;
+    try {
+      fileBuffer = fs.readFileSync(filePath);
+    } catch (e) {
+      reject(e);
+      return;
+    }
+
+    const boundary = `----savemodeBoundary${crypto.randomBytes(12).toString("hex")}`;
+    const fileName = path.basename(filePath);
+
+    const preParts = [];
+    for (const [key, value] of Object.entries(params || {})) {
+      if (value === undefined || value === null) continue;
+      preParts.push(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`
+      );
+    }
+    preParts.push(
+      `--${boundary}\r\nContent-Disposition: form-data; name="${fileFieldName}"; filename="${fileName}"\r\nContent-Type: application/octet-stream\r\n\r\n`
+    );
+
+    const preBuffer = Buffer.from(preParts.join(""), "utf-8");
+    const endBuffer = Buffer.from(`\r\n--${boundary}--\r\n`, "utf-8");
+    const body = Buffer.concat([preBuffer, fileBuffer, endBuffer]);
+
+    const u = new URL(`${API_URL}/${method}`);
+    const options = {
+      hostname: u.hostname,
+      path: u.pathname + u.search,
+      method: "POST",
+      headers: {
+        "Content-Type": `multipart/form-data; boundary=${boundary}`,
+        "Content-Length": body.length,
+      },
+      timeout: 120000,
+    };
+
+    const req = https.request(options, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => {
+        const txt = Buffer.concat(chunks).toString("utf-8");
+        try {
+          resolve(txt ? JSON.parse(txt) : { ok: false, description: "empty response" });
+        } catch (e) {
+          resolve({ ok: false, rawText: txt, parseError: e.message });
+        }
+      });
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+module.exports = { httpsPostJson, httpsGetJson, tg, tgSendFile };

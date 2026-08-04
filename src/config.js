@@ -45,6 +45,7 @@ const PATHS = {
   EXCHANGE: path.join(ROOT, "exchangeRates.json"),
   LAST_INCOMING: path.join(ROOT, "lastIncoming.json"),
   UID_COUNTER: path.join(ROOT, "uidCounter.json"),
+  TASKS: path.join(ROOT, "tasks.json"),
 };
 
 const MAX_CACHE_SIZE = 8000;

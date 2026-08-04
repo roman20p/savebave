@@ -1,4 +1,6 @@
-const { tg, httpsGetJson, httpsPostJson } = require("./http");
+const https = require("https");
+const { tg, httpsGetJson, httpsPostJson, tgSendFile } = require("./http");
+const { extractUrl, detectPlatform, downloadVideo, cleanup } = require("./videoSave");
 const { LOVE_FRAMES, KURS_CODES } = require("./config");
 const { t, getLang } = require("./i18n");
 const {
@@ -418,6 +420,44 @@ async function trollReply(conn, msg) {
   await tg("sendMessage", params);
 }
 
+function taskButtonLabel(text) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length > 40 ? `✅ ${clean.slice(0, 40)}…` : `✅ ${clean}`;
+}
+
+function buildTaskListText(conn, tasks) {
+  if (!tasks.length) return t(conn, "taskEmpty");
+  const lines = tasks.map((task, i) => `${i + 1}. ${task.text}`);
+  return `${t(conn, "taskListHeader")}\n\n${lines.join("\n")}\n\n${t(conn, "taskListFooter")}`;
+}
+
+function buildTaskListMarkup(ownerId, tasks) {
+  if (!tasks.length) return null;
+  return {
+    inline_keyboard: tasks.map((task) => [
+      { text: taskButtonLabel(task.text), callback_data: `task_done|${ownerId}|${task.id}` },
+    ]),
+  };
+}
+
+async function cmdTask(conn, chatId, messageId, args, userId) {
+  const { addTask, getTasks } = require("./state");
+  const text = args.join(" ").trim();
+
+  if (text) {
+    addTask(userId, text);
+  }
+
+  const tasks = getTasks(userId);
+
+  if (text) {
+    await editCommandResponse(conn, chatId, messageId, `${t(conn, "taskAdded")(text)}\n\n${buildTaskListText(conn, tasks)}`, buildTaskListMarkup(userId, tasks), false);
+    return;
+  }
+
+  await editCommandResponse(conn, chatId, messageId, buildTaskListText(conn, tasks), buildTaskListMarkup(userId, tasks), false);
+}
+
 async function cmdGpt(conn, chatId, messageId, args) {
   const question = args.join(" ").trim();
   if (!question) {
@@ -538,10 +578,59 @@ async function cmdGpt(conn, chatId, messageId, args) {
   await updateCommandResponse(conn, chatId, workingId, t(conn, "gptAnswer")(answer.slice(0, 4000)), { markdown: false });
 }
 
+async function cmdSave(conn, chatId, messageId, args, repliedMsg) {
+  const raw = args.join(" ").trim() || repliedMsg?.text || repliedMsg?.caption || "";
+  const url = extractUrl(raw);
+
+  if (!url) {
+    await editCommandResponse(conn, chatId, messageId, t(conn, "saveUsage"), null, false);
+    return;
+  }
+
+  const platform = detectPlatform(url);
+  if (!platform) {
+    await editCommandResponse(conn, chatId, messageId, t(conn, "saveUnsupported"), null, false);
+    return;
+  }
+
+  const workingId = await beginCommandResponse(conn, chatId, messageId, t(conn, "saveDownloading"), null, false);
+
+  let filePath;
+  try {
+    filePath = await downloadVideo(url);
+  } catch (e) {
+    console.error("Ошибка .save (скачивание):", e.message);
+    const key = e.message === "too_large"
+      ? "saveTooLarge"
+      : e.message === "unsupported"
+        ? "saveUnsupported"
+        : "saveError";
+    await updateCommandResponse(conn, chatId, workingId, t(conn, key), { markdown: false });
+    return;
+  }
+
+  await updateCommandResponse(conn, chatId, workingId, t(conn, "saveUploading"), { markdown: false });
+
+  try {
+    const params = { chat_id: chatId, supports_streaming: "true" };
+    if (bcid(conn)) params.business_connection_id = bcid(conn);
+
+    const res = await tgSendFile("sendVideo", params, filePath, "video");
+    if (!res?.ok) throw new Error(res?.description || "upload failed");
+
+    await updateCommandResponse(conn, chatId, workingId, t(conn, "saveDone"), { markdown: false });
+  } catch (e) {
+    console.error("Ошибка .save (загрузка в Telegram):", e.message);
+    await updateCommandResponse(conn, chatId, workingId, t(conn, "saveError"), { markdown: false });
+  } finally {
+    cleanup(filePath);
+  }
+}
+
 module.exports = {
   activeSpam, cmdSpam, cmdStop, cmdLove, cmdKub,
   cmdOx, processOxMove, processRpsMove,
   cmdDuel, processDuelAccept,
   cmdSwitch, cmdKurs, cmdTroll, trollReply, checkMirrorReply,
-  cmdGpt,
+  cmdGpt, cmdSave, cmdTask,
 };
